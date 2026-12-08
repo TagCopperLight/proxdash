@@ -1,4 +1,3 @@
-// Every minute: the per-request usage queue, with each reply's quota reading, into SQLite.
 import { drainUsage, type UsageRecord } from "./admin";
 import { db, insertReading, insertRequest, prune, RETENTION_MS, type Reading, type RequestRow } from "./db";
 import { projectOf, subagents } from "./transcripts";
@@ -6,10 +5,6 @@ import { projectOf, subagents } from "./transcripts";
 const INTERVAL_MS = 60_000;
 const PREFIX = "Anthropic-Ratelimit-Unified-";
 
-/**
- * Readings ride on every Anthropic response. The proxy's own latest copy per account is left out: it saves a
- * reply's headers when the reply ends, so a long reply begun before a refusal overwrites the refusal.
- */
 function reading(account: string, ts: number, headers: Record<string, string[]>): Reading | null {
   const get = (name: string) => headers[PREFIX + name]?.[0];
   const num = (name: string) => {
@@ -54,11 +49,8 @@ const unresolved = db.query<{ id: string; session_id: string }, [number]>(
   "SELECT id, session_id FROM requests WHERE project IS NULL AND session_id IS NOT NULL AND ts > ?",
 );
 const setProject = db.query("UPDATE requests SET project = ? WHERE id = ?");
-// A failed request has no reply in any transcript.
 const unmatched = db.query<RequestRow, [number]>("SELECT * FROM requests WHERE parent IS NULL AND status = 200 AND ts > ?");
-// A subagent works for its parent's project.
 const setParent = db.query("UPDATE requests SET parent = ?, project = ? WHERE id = ?");
-/** Subagent replies reach their transcript within seconds; requests stay open to a match for this long. */
 const AGENT_LAG_MS = 10 * 60_000;
 
 async function matchAgents(since: number) {
@@ -71,7 +63,6 @@ async function matchAgents(since: number) {
 
 export async function tick() {
   for (const r of await drainUsage()) await recordRequest(r);
-  // A transcript can appear after its first request was recorded.
   for (const { id, session_id } of unresolved.all(Date.now() - 24 * 3600_000)) {
     const p = await projectOf(session_id);
     if (p) setProject.run(p, id);
@@ -82,7 +73,6 @@ export async function tick() {
 
 export function start() {
   const run = () => tick().catch((e) => console.error("recorder:", e.message ?? e));
-  // Requests recorded before subagents were told apart, or while the service was down.
   matchAgents(Date.now() - RETENTION_MS).catch((e) => console.error("recorder:", e.message ?? e));
   run();
   setInterval(run, INTERVAL_MS);

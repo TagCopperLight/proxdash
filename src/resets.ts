@@ -1,16 +1,10 @@
-// Anthropic's usage endpoint: reset credits, limit resets Anthropic grants an account, which Claude Code can spend
-// to clear its limits early; and the account's quota, which costs no tokens to read, unlike a request.
 import { AdminError, accountGet, credentials, type Credential } from "./admin";
 import { insertReading } from "./db";
 
-/** Resets change a few times a month, and Anthropic rate-limits this endpoint: the page's countdowns run from
- * the held grants, and the account's refresh button asks again when it matters. */
 const FRESH_MS = 6 * 60 * 60_000;
-/** A rate limit lasts minutes: asking on every one-minute page refresh would keep it going. */
 const RETRY_MS = 15 * 60_000;
 const USAGE_URL = "https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1";
 
-/** One grant: `clears` and `percent_used` name limits by Anthropic's keys (five_hour, seven_day, …). */
 type Grant = {
   id: string;
   label: string;
@@ -47,12 +41,9 @@ export type Resets =
       cooldown_until: string | null;
       next_grant_id: string | null;
       grants: Grant[];
-      /** The model of the weekly limit kept for one model, which grants call seven_day_overage_included. */
       scoped: string | null;
     };
 
-/** Anthropic only offers resets to Claude Code, and to a recent enough one: it asks as the latest release,
- * which needs no Claude Code on the machine. */
 async function userAgent() {
   const res = await fetch("https://registry.npmjs.org/@anthropic-ai/claude-code/latest");
   if (!res.ok) throw new Error(`npm registry answered ${res.status} for Claude Code's version`);
@@ -60,7 +51,6 @@ async function userAgent() {
   return `claude-cli/${version} (external, cli)`;
 }
 
-/** Utilization comes in percent here, in fractions in the response headers readings are made from. */
 const used = (w: Window) => (w ? w.utilization / 100 : null);
 const resetAt = (w: Window) => (w ? Date.parse(w.resets_at) : null);
 
@@ -85,11 +75,9 @@ async function read(email: string, authIndex: string): Promise<Resets> {
   };
 }
 
-/** `asked` is Anthropic's answer, failures included; `value` is what the page shows. */
 type Entry = { next: number; asked: Promise<Resets>; value: Promise<Resets> };
 const cache = new Map<string, Entry>();
 
-/** The cache keeps the last good read through a failure, since resets rarely change, and waits before asking again. */
 function ask({ email, auth_index }: Credential) {
   const prev = cache.get(email!);
   const asked = read(email!, auth_index);
@@ -118,7 +106,6 @@ export async function resets(): Promise<Resets[]> {
   }));
 }
 
-/** Asks Anthropic now for one account, past the cache: its quota lands in readings, its resets in the cache. */
 export async function refresh(id: string) {
   const c = (await credentials()).find((c) => c.name === id);
   if (!c?.email) throw new AdminError(404, `no account ${id}`);

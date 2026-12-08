@@ -1,13 +1,9 @@
-// proxdash page: four views over the proxdash service's /api.
 const H = 3600_000;
 const DAY = 24 * H;
 const WINDOWS = { "7d": { ms: 7 * DAY, key: "7", name: "Week" }, "5h": { ms: 5 * H, key: "5", name: "5h" } };
-/** How much of the chart is past and future, per window: enough future to see every account reset. */
 const VIEW = { "7d": { back: 3 * DAY, ahead: 7 * DAY }, "5h": { back: 5 * H, ahead: 10 * H } };
 const STALE_MS = 30 * 60_000;
-/** Chart heights, also reserved in the markup so a redraw never shortens the page and pulls the scroll up. */
 const POOL_H = 300, REQUESTS_H = 150;
-/** An account keeps its colour on every page; past the fourth, colours would stop being told apart. */
 const COLORS = ["var(--blue)", "var(--orange)", "var(--purple)", "var(--teal)"];
 const OTHER_COLOR = "var(--text-disabled)";
 const $page = document.getElementById("page");
@@ -28,21 +24,17 @@ async function api(method, path, body) {
   return data;
 }
 
-// ---------------------------------------------------------------- formatting
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const pct = (f) => `${Math.round(f * 100)}%`;
-/** Rates are small: keep one decimal under 10%. */
 const pct1 = (f) => (f * 100 < 10 ? `${(f * 100).toFixed(1)}%` : pct(f));
 const kfmt = (n) => (n >= 1e9 ? (n / 1e9).toFixed(1) + "B" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e4 ? Math.round(n / 1e3) + "k" : n >= 1e3 ? (n / 1e3).toFixed(1) + "k" : String(n));
-/** Every input token a request sent, whether the prompt cache served it or not. */
 const tokensIn = (t) => t.input + t.cache_read + t.cache_write;
 const tokensAll = (t) => tokensIn(t) + t.output;
 const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();
 const hm = (ts) => new Date(ts).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 const weekday = (ts) => new Date(ts).toLocaleDateString("en-GB", { weekday: "short" }).toUpperCase();
 const date = (ts) => `${weekday(ts)} ${new Date(ts).getDate()} ${new Date(ts).toLocaleDateString("en-GB", { month: "short" }).toUpperCase()} ${hm(ts)}`;
-/** Today's times need no day; others get their weekday. */
 const clock = (ts, now = Date.now()) => (sameDay(ts, now) ? hm(ts) : `${weekday(ts)} ${hm(ts)}`);
 
 function span(ms) {
@@ -52,16 +44,13 @@ function span(ms) {
 }
 const ago = (ts, now = Date.now()) => (now - ts < 90_000 ? "NOW" : `${span(now - ts)} AGO`);
 
-/** claude-opus-5-5 → Opus 5.5 */
 function modelName(id) {
   const m = id.match(/^claude-([a-z]+)-(\d+)-(\d+)/);
   return m ? `${m[1]} ${m[2]}.${m[3]}` : id.replace(/^claude-/, "");
 }
 const projectName = (p) => p ?? "No project";
 
-// ---------------------------------------------------------------- accounts
 
-/** Name and colour per email, from the accounts list (logs can hold emails of removed accounts). */
 function people(accs) {
   const by = new Map(accs.map((a, i) => [a.email, { name: a.name, color: COLORS[i] ?? OTHER_COLOR }]));
   return (email) => by.get(email) ?? { name: email.split("@")[0], color: OTHER_COLOR };
@@ -69,7 +58,6 @@ function people(accs) {
 const dot = (color) => `<span class="dot" style="--c:${color}"></span>`;
 const who = (p) => `<span class="who">${dot(p.color)}<span class="ell">${esc(p.name)}</span></span>`;
 
-// Emails stay blurred until clicked; one click reveals them all for the visit.
 let revealed = false;
 const email = (e) => `<span class="email ${revealed ? "" : "blur"}" title="Click to show">${esc(e)}</span>`;
 document.addEventListener("click", (ev) => {
@@ -78,7 +66,6 @@ document.addEventListener("click", (ev) => {
   document.querySelectorAll(".email").forEach((el) => el.classList.toggle("blur", !revealed));
 });
 
-// ---------------------------------------------------------------- controls
 
 function seg(name, options, current, label) {
   return `<div class="seg" data-seg="${name}">${label ? `<span class="label">${label}</span>` : ""}${options
@@ -92,7 +79,6 @@ function onSeg(name, fn) {
   }));
 }
 const CHEVRON = `<svg class="i" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>`;
-/** LABEL VALUE ⌄, opening the options as a column; the options are a seg, so onSeg handles the choice. */
 function drop(name, options, current, label) {
   const shown = options.find(([v]) => v === current) ?? options[0];
   return `<div class="drop"><button class="drop-btn" aria-haspopup="listbox"><span class="label">${label}</span>
@@ -123,12 +109,7 @@ function showTip(ev, html) {
 const hideTip = () => { $tip.hidden = true; };
 const tipRow = (color, label, value, cls = "") => `<div class="r ${cls}">${color ? dot(color) : ""}<span>${esc(label)}</span><b>${value}</b></div>`;
 
-// ---------------------------------------------------------------- quota model
 
-/**
- * Used fraction at time t from a reading: a reading whose reset has passed means a fresh window.
- * A window Anthropic refuses is used up, though its rounded utilization can still read 99%.
- */
 function usedAt(rd, w, t) {
   const u = rd?.["u" + w.key];
   if (u == null) return 0;
@@ -136,7 +117,6 @@ function usedAt(rd, w, t) {
   if (r && t >= r) return 0;
   return rd["s" + w.key] === "rejected" ? 1 : u;
 }
-/** The next reset after t, rolling a passed reset forward by whole windows. */
 function nextReset(rd, w, t) {
   let r = rd?.["r" + w.key];
   if (!r) return t + w.ms;
@@ -144,7 +124,6 @@ function nextReset(rd, w, t) {
   return r;
 }
 
-/** Each account's remaining (0..1) sampled on a grid, from the readings history. */
 function history(readings, accounts, w, from, to, step) {
   const latest = new Map();
   const points = [];
@@ -158,16 +137,9 @@ function history(readings, accounts, w, from, to, step) {
   return points;
 }
 
-/** Days of history the usual pace for each hour of day comes from. */
 const HABIT_MS = 7 * DAY;
-/** How long the recent pace keeps counting: usage comes in bursts, so past a couple of hours it says little. */
 const PACE_FADE = 2 * H;
 
-/**
- * Expected pool burn per hour (in account fractions) at a future time: the last hour's pace, fading into
- * the usual pace for that hour of day over the last week. Backtested on the first week of readings,
- * it was off about 3x less than the recent pace alone at two days ahead, and as good over the next hours.
- */
 function burnModel(readings, accounts, w, now) {
   const from = now - HABIT_MS;
   const first = Math.max(from, readings.find((rd) => accounts.includes(rd.account))?.ts ?? now);
@@ -197,7 +169,6 @@ function burnModel(readings, accounts, w, now) {
     sums[h] += byHour.get(t) ?? 0;
     counts[h]++;
   }
-  // Each hour of day starts from one day at the average, so a single busy day doesn't become a habit.
   const usual = sums.map((s, h) => (s + mean) / (counts[h] + 1));
   const rate = (t) => {
     const f = Math.exp(-(t - now) / PACE_FADE);
@@ -206,14 +177,9 @@ function burnModel(readings, accounts, w, now) {
   return { rate, recent, mean, covered };
 }
 
-/**
- * Walks forward at the expected burn, spreading it over accounts that still have room, refilling at resets.
- * An account the other window shuts out (a spent 5h in the week view) takes nothing until that window refills.
- */
 function project(latest, accounts, w, now, rate, horizon) {
   const state = accounts.map((a) => {
     const rem = 1 - usedAt(latest.get(a), w, now);
-    // An account already empty is out now, not running out in the forecast.
     return { rem, reset: nextReset(latest.get(a), w, now), out: rem <= 0, until: outUntil(latest.get(a), now) ?? now };
   });
   const rems = () => state.map((x) => x.rem);
@@ -224,7 +190,6 @@ function project(latest, accounts, w, now, rate, horizon) {
   for (let t = now + step; t <= now + horizon; t += step) {
     const due = state.filter((x) => t >= x.reset);
     if (due.length) {
-      // Two points at the reset time draw the refill as a straight step.
       const at = Math.min(...due.map((x) => x.reset));
       points.push([at, rems()]);
       for (const x of due) { refills.push({ t: at, i: state.indexOf(x), gain: 1 - x.rem }); x.rem = 1; x.out = false; x.reset += w.ms; }
@@ -249,9 +214,7 @@ function project(latest, accounts, w, now, rate, horizon) {
   return { points, refills, outs, poolOut };
 }
 
-// ---------------------------------------------------------------- charts
 
-/** Time ticks for an axis `width` px wide, thinned so labels never touch. */
 function timeTicks(from, to, width) {
   const span = to - from;
   const step = span > 3 * DAY ? DAY : span > 12 * H ? 3 * H : H;
@@ -266,7 +229,6 @@ function timeTicks(from, to, width) {
   return { ticks: ticks.filter((_, i) => i % every === 0), label };
 }
 
-/** Forecast: each account's own line (0–100% of it) and the pool's sum, on one axis; recorded solid, projected dashed. */
 function poolChart(el, { colors, names, recorded, projected, refills, outs, poolOut, max, from, to, now, thin }) {
   const W = el.clientWidth || 900, Hh = POOL_H, m = { l: 48, r: 8, t: 34, b: 30 };
   const plotR = W - m.r;
@@ -274,7 +236,6 @@ function poolChart(el, { colors, names, recorded, projected, refills, outs, pool
   const y = (v) => m.t + (1 - v / max) * (Hh - m.t - m.b);
   const sum = (r) => r.reduce((s, v) => s + Math.max(0, v), 0);
   const path = (pts, f) => pts.map(([t, r], k) => `${k ? "L" : "M"}${x(t).toFixed(1)},${y(f(r)).toFixed(1)}`).join("");
-  // An empty account (or pool) leaves the axis bare until its reset, so lines never pile up along 0.
   const gapped = (pts, f) => pts.map(([t, r], k) => {
     const empty = (j) => j < 0 || f(pts[j][1]) <= 0;
     if (f(r) <= 0 && empty(k - 1)) return "";
@@ -287,7 +248,6 @@ function poolChart(el, { colors, names, recorded, projected, refills, outs, pool
   const yStep = max <= 2 ? 0.5 : 1;
   const yTicks = Array.from({ length: Math.round(max / yStep) + 1 }, (_, i) => i * yStep);
   const { ticks, label } = timeTicks(from, to, W - m.l - m.r);
-  // Labels stay inside the plot (anchored away from the edges) and move up a row rather than overlap.
   const CHAR = 7.3, ROW = 16;
   const placed = [];
   const note = (px, py, text, cls = "") => {
@@ -302,7 +262,6 @@ function poolChart(el, { colors, names, recorded, projected, refills, outs, pool
   const roomy = W > 640;
   const guess = thin ? "~" : "";
   const poolMark = poolOut && poolOut < to ? note(x(poolOut), y(0) - 12, `POOL EMPTY ${guess}${clock(poolOut, now)}`, thin ? "" : "bad") : "";
-  // The last account to run out is the pool running out, already labelled.
   const accountOuts = outs.filter((o) => o.t < to && o.t !== poolOut);
   const emptyMarks = outs.filter((o) => o.t < to).map((o) => `<circle class="out" style="--c:${colors[o.i]}" cx="${x(o.t)}" cy="${y(0)}" r="4"/>`).join("")
     + (roomy ? accountOuts.map((o) => note(x(o.t), y(0) - 12, `${names[o.i]} empty ${guess}${clock(o.t, now)}`.toUpperCase())).join("") : "");
@@ -344,7 +303,6 @@ function poolChart(el, { colors, names, recorded, projected, refills, outs, pool
   });
 }
 
-/** Requests per time bucket, stacked by account. */
 function requestChart(el, { buckets, bucketMs, colors, names, from, to }) {
   const W = el.clientWidth || 900, Hh = REQUESTS_H, m = { l: 48, r: 8, t: 8, b: 30 };
   const peak = Math.max(1, ...buckets.map((b) => b.counts.reduce((s, v) => s + v, 0)));
@@ -360,7 +318,6 @@ function requestChart(el, { buckets, bucketMs, colors, names, from, to }) {
       if (!v) return "";
       const y0 = y(base), y1 = y(base + v);
       base += v;
-      // A 1px seam between stacked pieces keeps the accounts apart.
       return `<rect class="bar" style="--c:${colors[i]}" x="${x(b.t) + 1.5}" y="${y1}" width="${bw}" height="${Math.max(1, y0 - y1 - 1)}" rx="1.5"/>`;
     }).join("");
     return `<g class="col" data-t="${b.t}">${segs}<rect class="hit" x="${x(b.t)}" y="${m.t}" width="${bw + 3}" height="${Hh - m.t - m.b}"/></g>`;
@@ -379,7 +336,6 @@ function requestChart(el, { buckets, bucketMs, colors, names, from, to }) {
   });
 }
 
-/** Request and token totals as LABEL … value rows; a failure count links to the failed requests. */
 function totalsList(t, extra = "") {
   const prompt = tokensIn(t);
   const none = `<span class="dim">—</span>`;
@@ -393,7 +349,6 @@ function totalsList(t, extra = "") {
   </div>`;
 }
 
-// ---------------------------------------------------------------- account rows (Usage and Accounts)
 
 const PENCIL = `<svg class="i" viewBox="0 0 24 24"><path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>`;
 const PLUS = `<svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>`;
@@ -402,20 +357,17 @@ const BIN = `<svg class="i" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M19 6l
 const REFRESH = `<svg class="i" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 3v5h-5M3 21v-5h5"/></svg>`;
 const RESET = `<svg class="i" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>`;
 
-/** What's left of one window, red when nearly gone. */
 function left(rd, w, now) {
   const rem = 1 - usedAt(rd, w, now);
   return `<span class="n ${rem < 0.1 ? "bad-t" : ""}">${pct(rem)}</span>`;
 }
 
-/** One window's state: bar, what's left, when it refills. */
 function quota(rd, w, color, now) {
   const rem = 1 - usedAt(rd, w, now);
   const reset = rd ? `<span class="when" title="Refills to 100%">${RESET}${esc(clock(nextReset(rd, w, now), now))}</span>` : "";
   return `<div class="meter"><div class="track"><i style="width:${Math.max(0, Math.min(1, rem)) * 100}%;--c:${color}"></i></div>${left(rd, w, now)}${reset}</div>`;
 }
 
-/** When a used-up account gets its quota back, or null when it is serving. */
 function outUntil(rd, now) {
   for (const w of Object.values(WINDOWS)) if (usedAt(rd, w, now) >= 1 && rd["r" + w.key] > now) return rd["r" + w.key];
   return null;
@@ -431,10 +383,6 @@ function status(acc, now) {
 const lastReading = (rd, now) =>
   rd ? `<span class="${now - rd.ts > STALE_MS ? "dim" : ""}" title="${esc(new Date(rd.ts).toLocaleString("en-GB"))}">${ago(rd.ts, now)}</span>` : `<span class="dim">NEVER</span>`;
 
-/**
- * The account columns both pages draw from: header, width, and width on small screens (none: hidden there).
- * Cells get the account, its person and now.
- */
 const ACCOUNT_COLS = {
   name: { head: "Account", w: "minmax(18ch,1fr)", s: "minmax(10ch,1fr)", cell: (a, p) => who(p) },
   email: { head: "Email", w: "minmax(20ch,1.2fr)", cell: (a) => email(a.email) },
@@ -444,10 +392,6 @@ const ACCOUNT_COLS = {
   seen: { head: "Last reading", w: "13ch", r: true, cell: (a, p, now) => lastReading(a.reading, now) },
 };
 
-/**
- * Grid rows with one header; columns are { head, w, s, r, cls, cell } and `cell` builds the html from each item.
- * An item `{ divider }` is a full-width row of that html instead.
- */
 function rows(cols, items, cell, cls = "") {
   const end = (i) => (i === cols.length - 1 ? "end" : "");
   const hide = (c) => (c.s ? "" : "hide-s");
@@ -458,25 +402,19 @@ function rows(cols, items, cell, cls = "") {
   return `<div class="rows ${cls}" style="${style}">${head}${body}</div>`;
 }
 
-// ---------------------------------------------------------------- resets
 
-/** Anthropic's keys for the limits a reset clears; the weekly limit kept for one model is named after it. */
 function limitName(key, scoped) {
   if (key === "five_hour") return WINDOWS["5h"].name;
   if (key === "seven_day") return WINDOWS["7d"].name;
   if (key === "seven_day_overage_included" && scoped) return `${scoped} week`;
   return key;
 }
-/** A reset is named by what it clears: the week makes it full, anything less lists its limits. */
 const resetName = (g, scoped) => (g.clears.includes("seven_day") ? "Full reset" : `${g.clears.map((k) => limitName(k, scoped)).join(" + ")} reset`);
 const INELIGIBLE = { surface: "Only Claude Code is offered resets", cli_version: "Claude Code is too old for resets" };
-/** Anthropic's reason codes, readable as they are: not_at_limit → NOT AT LIMIT. */
 const words = (code) => code.replaceAll("_", " ").toUpperCase();
-/** The order limits take in "Gives back", shortest window first; anything new goes after. */
 const LIMIT_ORDER = ["five_hour", "seven_day", "seven_day_overage_included"];
 const endOf = (g) => (g.ends_at ? Date.parse(g.ends_at) : Infinity);
 
-/** Why one account can't spend this grant now, or null when it can. */
 function blocker(g, acc, now) {
   const dim = (text, title = "") => `<span class="dim nowrap"${title ? ` title="${esc(title)}"` : ""}>[${esc(text)}]</span>`;
   if (endOf(g) <= now) return dim("EXPIRED");
@@ -489,7 +427,6 @@ function blocker(g, acc, now) {
 }
 const ready = (g, acc) => (acc.next_grant_id === g.id ? `<span class="nowrap" title="Claude Code spends this one first">READY <span class="dim">· NEXT</span></span>` : "READY");
 
-/** Each reset type with the accounts that still hold one, then the accounts Anthropic shows no resets for. */
 function resetsSection(list, person, now) {
   if (list.error) return section("Resets", "", `<div class="err">${esc(list.error)}</div>`);
   const issues = list.filter((a) => a.error || !a.eligible).map((a) => kv(who(person(a.email)), a.error
@@ -502,8 +439,6 @@ function resetsSection(list, person, now) {
   }
   const groups = [...types.values()].sort((a, b) => endOf(a.g) - endOf(b.g));
   const count = (g) => `<span class="nowrap">${g.resets_left} <span class="dim">OF ${g.resets_total}</span></span>`;
-  // Each limit keeps one slot across every row, empty where a reset doesn't clear it, so the same limit lines up down the list.
-  // Every account names its one-model weekly limit the same way.
   const scoped = list.find((a) => a.scoped)?.scoped;
   const rank = (k) => (LIMIT_ORDER.includes(k) ? LIMIT_ORDER.indexOf(k) : LIMIT_ORDER.length);
   const slots = [...new Set(groups.flatMap((t) => t.g.clears))].sort((a, b) => rank(a) - rank(b));
@@ -520,7 +455,6 @@ function resetsSection(list, person, now) {
     { head: "Status", w: "24ch", s: "auto", r: true, cell: ({ acc, g }) => blocker(g, acc, now) ?? ready(g, acc) },
   ];
   const expiryText = (ends) => ends === Infinity ? "NO END" : ends <= now ? "EXPIRED" : `EXPIRES ${date(ends)} IN ${span(ends - now)}`;
-  // Expiries start at one column, as wide as the longest, so they line up from group to group.
   const expiryW = Math.max(...groups.map((t) => expiryText(endOf(t.g)).length));
   const items = groups.flatMap(({ g, holders }) => {
     const ends = endOf(g);
@@ -536,7 +470,6 @@ function resetsSection(list, person, now) {
     ${issues ? `<div class="list">${issues}</div>` : ""}`);
 }
 
-// ---------------------------------------------------------------- usage
 
 let resetsHtml = section("Resets", "", `<div class="empty-note">Asking Anthropic</div>`);
 
@@ -547,7 +480,6 @@ async function usagePage() {
   const actFrom = now - (actWin === "24h" ? DAY : 7 * DAY);
   const [accs, readings, act] = await Promise.all([
     api("GET", "/accounts"),
-    // A week before the view starts, so every account's state at its left edge is known.
     api("GET", `/readings?since=${now - view.back - 7 * DAY}`),
     api("GET", `/activity?since=${actFrom}`),
   ]);
@@ -561,14 +493,12 @@ async function usagePage() {
   const proj = project(latest, pool, w, now, model.rate, view.ahead);
   const rems = proj.points[0][1];
   const remaining = rems.reduce((s, v) => s + v, 0);
-  // A fresh install starts the axis at its first reading instead of showing days of nothing.
   const from = Math.max(now - view.back, readings.find((r) => pool.includes(r.account))?.ts ?? now);
   const recorded = history(readings, pool, w, from, now, (now + view.ahead - from) / 600);
   const first = proj.outs[0], next = proj.refills[0];
   const named = (i, rest) => `${dot(colors[i])}<span class="up ell">${esc(names[i])}</span><span class="dim sep">·</span>${rest}`;
   const out = pool.map((e, i) => [i, outUntil(latest.get(e), now)]).filter(([, until]) => until);
   const at = (t) => `${esc(clock(t, now))} <span class="dim">IN ${span(t - now)}</span>`;
-  // Under two days of history the usual pace per hour of day is mostly guesswork: marked ~, dim, and never alarming.
   const thin = model.covered < 2 * DAY;
   const guess = (t) => `<span class="nowrap ${thin ? "dim" : t - now < 2 * DAY ? "bad-t" : ""}">${thin ? "~" : ""}${at(t)}</span>`;
   const never = `NOT ${win === "7d" ? "THIS WEEK" : `IN ${span(view.ahead)}`}`;
@@ -630,7 +560,6 @@ async function usagePage() {
     requestChart(document.getElementById("requests"), { buckets, bucketMs, colors, names, from: start, to: buckets.at(-1).t + bucketMs });
   };
   draw();
-  // Resets come from Anthropic's site, which can be slow or down: the page doesn't wait for them, and shows the last ones meanwhile.
   api("GET", "/resets").catch((e) => ({ error: e.message })).then((list) => {
     resetsHtml = resetsSection(list, person, Date.now());
     const el = document.getElementById("resets");
@@ -641,7 +570,6 @@ async function usagePage() {
   return draw;
 }
 
-// ---------------------------------------------------------------- accounts
 
 async function accountsPage() {
   const now = Date.now();
@@ -731,10 +659,8 @@ async function signIn() {
   });
 }
 
-// ---------------------------------------------------------------- logs
 
 let logFilter = {};
-// The proxy's status codes, as a word a person can act on.
 const failure = (status) => (status === 429 ? "Limit" : status === 401 || status === 403 ? "Auth" : status >= 500 ? "Server" : "Error");
 document.addEventListener("click", (ev) => {
   if (!ev.target.closest("[data-failed]")) return;
@@ -763,7 +689,6 @@ async function logsPage() {
     { head: "Status", w: "14ch", s: "auto", r: true, cell: (r) => r.status === 200 ? `<span class="dim">OK</span>`
       : `<span class="bad-t" title="${esc(r.error)}">[${r.status ? `${r.status} ${failure(r.status)}` : "No reply"}]</span>` },
   ].filter(Boolean);
-  // A day row wherever the date changes.
   const logRows = (items) => {
     let lastDay = null;
     const withDays = items.flatMap((r) => {
@@ -794,7 +719,6 @@ async function logsPage() {
   });
 }
 
-// ---------------------------------------------------------------- config
 
 
 async function configPage() {
@@ -822,13 +746,11 @@ async function configPage() {
     ? { strategy: segValue("strategy"), affinity: segValue("affinity") === "on", rebind: segValue("rebind"), affinityTtl: document.getElementById("f-ttl").value.trim(), retry: Number(document.getElementById("f-retry").value) }
     : document.getElementById("yaml").value;
   const initial = read();
-  // Save and Revert only show while something differs from what the proxy holds; a dot marks each changed setting.
   const changed = () => {
     const current = read();
     const dirty = JSON.stringify(current) !== JSON.stringify(initial);
     if (tab === "form") for (const k in current) $page.querySelector(`.field-${k}`).classList.toggle("changed", current[k] !== initial[k]);
     save.hidden = revert.hidden = !dirty;
-    // A reload of the proxy's config forgets which account each conversation was kept on.
     msg.textContent = dirty ? "Saving forgets which account each conversation is on" : "";
     msg.className = "msg dim";
     $page.querySelectorAll(".child").forEach((el) => el.classList.toggle("off", segValue("affinity") !== "on"));
@@ -850,7 +772,6 @@ async function configPage() {
   });
 }
 
-// ---------------------------------------------------------------- shell
 
 const PAGES = { usage: usagePage, accounts: accountsPage, logs: logsPage, config: configPage };
 let redraw = null;
@@ -873,7 +794,6 @@ function setPulse(ok) {
   el.className = `link ${ok ? "ok-t" : "bad-t"}`;
 }
 
-// A page opens at its top; its own link, clicked again, reloads it there.
 const open = async () => { await render(); scrollTo(0, 0); };
 addEventListener("hashchange", open);
 document.querySelector(".top").addEventListener("click", (ev) => {
@@ -883,6 +803,5 @@ document.querySelector(".top").addEventListener("click", (ev) => {
   open();
 });
 addEventListener("resize", () => redraw?.());
-// Usage refreshes on its own; the other pages hold forms or scroll positions.
 setInterval(() => { if (!document.hidden && (location.hash || "#usage") === "#usage") render(); }, 60_000);
 render();

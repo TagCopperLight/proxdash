@@ -10,7 +10,6 @@ const PORT = Number(process.env.PROXDASH_PORT ?? 8318);
 const PUBLIC = `${import.meta.dir}/../public`;
 
 const latestReading = db.query<Reading, [string]>("SELECT * FROM readings WHERE account = ? ORDER BY ts DESC LIMIT 1");
-// Every Anthropic response carries a reading, mostly the same numbers again: the page needs only the changes.
 const readingsSince = db.query<Reading, [number]>(
   `SELECT account, ts, u5, r5, s5, u7, r7, s7 FROM (
      SELECT *, LAG(u5) OVER w AS pu5, LAG(r5) OVER w AS pr5, LAG(s5) OVER w AS ps5,
@@ -21,13 +20,11 @@ const readingsSince = db.query<Reading, [number]>(
 const nameOf = db.query<{ name: string }, [string]>("SELECT name FROM names WHERE account = ?");
 const setName = db.query("INSERT INTO names VALUES (?, ?) ON CONFLICT (account) DO UPDATE SET name = excluded.name");
 
-/** Until renamed, an account is called by its email's local part: short, and readable without the domain. */
 const defaultName = (email: string) => {
   const local = email.split("@")[0]!;
   return local.charAt(0).toUpperCase() + local.slice(1);
 };
 
-/** Sorted by credential file so each account keeps its place, and so its colour, across pages. */
 async function accounts() {
   return (await credentials())
     .filter((c) => c.provider === "claude")
@@ -45,7 +42,6 @@ async function accounts() {
 }
 
 type Totals = { requests: number; failed: number; input: number; output: number; cache_read: number; cache_write: number };
-// SUM over no rows is NULL; totals of an empty range are zeros.
 const SUMS = `COUNT(*) AS requests, COALESCE(SUM(status <> 200), 0) AS failed, COALESCE(SUM(input), 0) AS input,
   COALESCE(SUM(output), 0) AS output, COALESCE(SUM(cache_read), 0) AS cache_read, COALESCE(SUM(cache_write), 0) AS cache_write`;
 const BY_TOKENS = "SUM(input + output + cache_read + cache_write) DESC";
@@ -59,7 +55,6 @@ const byAccount = db.query<Totals & { key: string }, [number]>(
 const byHour = db.query<{ hour: number; account: string; requests: number }, [number]>(
   `SELECT ts / 3600000 * 3600000 AS hour, account, COUNT(*) AS requests FROM requests WHERE ts >= ? GROUP BY hour, account ORDER BY hour`);
 
-// A session served by more than one account lost its prompt cache somewhere: what session affinity should prevent.
 const sessions = db.query<{ sessions: number; split: number }, [number]>(
   `SELECT COUNT(*) AS sessions, COALESCE(SUM(accounts > 1), 0) AS split
    FROM (SELECT COUNT(DISTINCT account) AS accounts FROM requests WHERE ts >= ? AND session_id IS NOT NULL GROUP BY session_id)`);
@@ -88,7 +83,6 @@ function requests(q: URLSearchParams) {
   if (q.get("status") === "ok") where.push("status = 200");
   if (q.get("status") === "failed") where.push("status <> 200");
   const filter = (extra: string[]) => (where.length + extra.length ? "WHERE " + [...where, ...extra].join(" AND ") : "");
-  // Totals cover every match; `before` only pages through them.
   const before = Number(q.get("before"));
   const page = before ? [`ts < ${before}`] : [];
   const facet = (col: string) =>
@@ -101,7 +95,6 @@ function requests(q: URLSearchParams) {
   };
 }
 
-// The few settings the form edits; everything else goes through the raw YAML tab.
 const FORM = {
   strategy: { path: ["routing", "strategy"], fallback: "round-robin" },
   affinity: { path: ["routing", "session-affinity"], fallback: false },
@@ -178,7 +171,6 @@ Bun.serve({
   },
 });
 
-/** The browser keeps each file and asks whether it changed: a content tag, since a deploy doesn't keep file dates. */
 async function staticFile(req: Request, file: Bun.BunFile) {
   const body = await file.bytes();
   const etag = `"${Bun.hash(body).toString(36)}"`;
