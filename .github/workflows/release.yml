@@ -3,6 +3,8 @@ name: Release
 on:
   push:
     tags: ["v*.*.*"]
+  repository_dispatch:
+    types: [rebuild]
 
 permissions:
   contents: read
@@ -12,7 +14,18 @@ jobs:
   image:
     runs-on: ubuntu-latest
     steps:
+      - id: ref
+        env:
+          REBUILD_VERSION: ${{ github.event.client_payload.version }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = repository_dispatch ]; then
+            echo "version=$REBUILD_VERSION" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@v7
+        with:
+          ref: v${{ steps.ref.outputs.version }}
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io
@@ -21,8 +34,9 @@ jobs:
       - id: meta
         uses: docker/metadata-action@v6
         with:
+          context: git
           images: ghcr.io/${{ github.repository_owner }}/proxdash
-          tags: type=semver,pattern={{version}}
+          tags: type=raw,value=${{ steps.ref.outputs.version }}
       - uses: docker/build-push-action@v7
         with:
           context: .
